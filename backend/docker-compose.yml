@@ -1,0 +1,32 @@
+version: "3.9"
+
+services:
+  db:
+    image: postgres:15
+    environment:
+      POSTGRES_DB: car_db
+      POSTGRES_USER: car_user
+      POSTGRES_PASSWORD: car_pass
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5433:5432"
+
+  web:
+    build: .
+    command: python manage.py runserver 0.0.0.0:8000
+    volumes:
+      - .:/app
+    ports:
+      - "8000:8000"
+    environment:
+      - DEBUG=1
+      - DB_HOST=db
+      - DB_NAME=car_db
+      - DB_USER=car_user
+      - DB_PASS=car_pass
+    depends_on:
+      - db
+
+volumes:
+  postgres_data:
