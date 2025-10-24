@@ -1,0 +1,89 @@
+version: "3.8"
+
+services:
+  db:
+    image: postgres:15-alpine
+    container_name: car_management_db_local
+    volumes:
+      - postgres_data_local:/var/lib/postgresql/data
+    env_file:
+      - ./.envs/.local/.postgres
+    ports:
+      - "5433:5432"
+    networks:
+      - app-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  minio:
+    image: minio/minio:latest
+    container_name: car_management_minio_local
+    command: server /data --console-address ":9001"
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    env_file:
+      - ./.envs/.local/.postgres
+    volumes:
+      - minio_data_local:/data
+    networks:
+      - app-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+
+  createbuckets:
+    image: minio/mc:latest
+    container_name: car_management_createbuckets_local
+    depends_on:
+      minio:
+        condition: service_healthy
+    networks:
+      - app-network
+    env_file:
+      - ./.envs/.local/.postgres
+    entrypoint: >
+      /bin/sh -c "
+      sleep 5;
+      /usr/bin/mc alias set myminio http://minio:9000 $$MINIO_ROOT_USER $$MINIO_ROOT_PASSWORD;
+      /usr/bin/mc mb myminio/$$MINIO_STORAGE_BUCKET_NAME --ignore-existing;
+      /usr/bin/mc anonymous set download myminio/$$MINIO_STORAGE_BUCKET_NAME;
+      echo 'Bucket $$MINIO_STORAGE_BUCKET_NAME criado com sucesso!';
+      exit 0;
+      "
+
+  web:
+    build:
+      context: .
+      dockerfile: ./compose/local/django/Dockerfile
+    container_name: car_management_web_local
+    command: /start
+    volumes:
+      - .:/app
+    ports:
+      - "8000:8000"
+    env_file:
+      - ./.envs/.local/.django
+      - ./.envs/.local/.postgres
+    depends_on:
+      db:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    networks:
+      - app-network
+    stdin_open: true
+    tty: true
+
+volumes:
+  postgres_data_local:
+  minio_data_local:
+
+networks:
+  app-network:
+    driver: bridge

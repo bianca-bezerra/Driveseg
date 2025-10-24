@@ -7,9 +7,7 @@ from rest_framework.validators import UniqueValidator
 
 class UserSerializer(serializers.ModelSerializer):
     full_name = serializers.CharField(source="get_full_name", read_only=True)
-    role = serializers.CharField(
-        source="profile.role", read_only=True
-    )
+    role = serializers.CharField(source="profile.role", read_only=True)
 
     class Meta:
         model = User
@@ -25,9 +23,22 @@ class UserSerializer(serializers.ModelSerializer):
         read_only_fields = ["id"]
 
 
+class DriverSerializer(serializers.ModelSerializer):
+    """Serializer simplificado para listar motoristas"""
+
+    full_name = serializers.CharField(source="get_full_name", read_only=True)
+    role = serializers.CharField(source="profile.role", read_only=True)
+
+    class Meta:
+        model = User
+        fields = ["id", "username", "full_name", "first_name", "last_name", "role"]
+        read_only_fields = ["id", "username", "full_name", "role"]
+
+
 class CarSerializer(serializers.ModelSerializer):
     is_currently_available = serializers.SerializerMethodField()
     total_reservations = serializers.SerializerMethodField()
+    photos = serializers.SerializerMethodField()
 
     class Meta:
         model = Car
@@ -36,9 +47,17 @@ class CarSerializer(serializers.ModelSerializer):
             "plate",
             "model",
             "year",
+            "color",
             "available",
             "is_currently_available",
             "total_reservations",
+            "photo_main",
+            "photo_front",
+            "photo_back",
+            "photo_left",
+            "photo_right",
+            "photo_interior",
+            "photos",
         ]
 
     def get_is_currently_available(self, obj):
@@ -52,13 +71,36 @@ class CarSerializer(serializers.ModelSerializer):
         """Total de reservas do veículo"""
         return obj.reservation_set.filter(approved=True).count()
 
+    def get_photos(self, obj):
+        """Retorna URLs de todas as fotos disponíveis"""
+        request = self.context.get("request")
+        photos = {}
+
+        for field in [
+            "photo_main",
+            "photo_front",
+            "photo_back",
+            "photo_left",
+            "photo_right",
+            "photo_interior",
+        ]:
+            photo = getattr(obj, field)
+            if photo:
+                if request:
+                    photos[field] = request.build_absolute_uri(photo.url)
+                else:
+                    photos[field] = photo.url
+            else:
+                photos[field] = None
+
+        return photos
+
 
 class ReservationListSerializer(serializers.ModelSerializer):
     driver_name = serializers.CharField(source="driver.get_full_name", read_only=True)
     vehicle_info = serializers.CharField(source="vehicle.__str__", read_only=True)
     status_display = serializers.CharField(source="get_status_display", read_only=True)
     duration_hours = serializers.FloatField(read_only=True)
-    distance_traveled = serializers.IntegerField(read_only=True)
 
     class Meta:
         model = Reservation
@@ -76,7 +118,6 @@ class ReservationListSerializer(serializers.ModelSerializer):
             "status_display",
             "created_at",
             "duration_hours",
-            "distance_traveled",
             "google_calendar_event_id",
         ]
 
@@ -88,7 +129,6 @@ class ReservationDetailSerializer(serializers.ModelSerializer):
     driver_id = serializers.IntegerField(write_only=True, required=False)
     vehicle_id = serializers.IntegerField(write_only=True)
     duration_hours = serializers.FloatField(read_only=True)
-    distance_traveled = serializers.IntegerField(read_only=True)
 
     class Meta:
         model = Reservation
@@ -109,7 +149,6 @@ class ReservationDetailSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
             "duration_hours",
-            "distance_traveled",
             "google_calendar_event_id",
         ]
         read_only_fields = ["approved_by", "approved_at", "google_calendar_event_id"]
@@ -125,7 +164,6 @@ class ReservationDetailSerializer(serializers.ModelSerializer):
                 "A data de término deve ser posterior à data de início."
             )
 
-        # Verifica disponibilidade do veículo
         try:
             vehicle = Car.objects.get(id=vehicle_id)
             exclude_id = self.instance.id if self.instance else None
@@ -140,9 +178,35 @@ class ReservationDetailSerializer(serializers.ModelSerializer):
         return data
 
     def create(self, validated_data):
-        """Cria a reserva com o usuário atual como motorista"""
+        """Cria a reserva com lógica de permissões"""
+        request = self.context.get("request")
+        user = request.user if request else None
+
         if "driver_id" not in validated_data:
-            validated_data["driver_id"] = self.context["request"].user.id
+            if user and user.is_authenticated:
+                validated_data["driver_id"] = user.id
+            else:
+                first_user = User.objects.first()
+                if first_user:
+                    validated_data["driver_id"] = first_user.id
+                else:
+                    raise serializers.ValidationError(
+                        "É necessário ter pelo menos um usuário cadastrado."
+                    )
+        else:
+            if user and user.is_authenticated:
+                user_role = (
+                    getattr(user.profile, "role", "motorista")
+                    if hasattr(user, "profile")
+                    else "motorista"
+                )
+
+                if validated_data["driver_id"] != user.id:
+                    if user_role not in ["admin", "coordenador"] and not user.is_staff:
+                        raise serializers.ValidationError(
+                            "Você não tem permissão para criar reservas para outros usuários."
+                        )
+
         return super().create(validated_data)
 
 
@@ -199,11 +263,11 @@ class IncidentSerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         """Adiciona automaticamente quem reportou"""
-        validated_data["reported_by"] = self.context["request"].user
+        request = self.context.get("request")
+        if request and request.user and request.user.is_authenticated:
+            validated_data["reported_by"] = request.user
         return super().create(validated_data)
 
-
-# AUTHENTICATION
 
 
 class RegisterSerializer(serializers.ModelSerializer):

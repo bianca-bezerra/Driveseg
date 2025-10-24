@@ -21,8 +21,34 @@ class UserProfile(models.Model):
 class Car(models.Model):
     plate = models.CharField(max_length=10, unique=True, verbose_name="Placa")
     model = models.CharField(max_length=100, verbose_name="Modelo")
+    color = models.CharField(max_length=100, verbose_name="Color")
     year = models.PositiveIntegerField(verbose_name="Ano")
     available = models.BooleanField(default=True, verbose_name="Disponível")
+
+    photo_main = models.ImageField(
+        upload_to="cars/photos/", null=True, blank=True, verbose_name="Foto Principal"
+    )
+    photo_front = models.ImageField(
+        upload_to="cars/photos/", null=True, blank=True, verbose_name="Foto Frontal"
+    )
+    photo_back = models.ImageField(
+        upload_to="cars/photos/", null=True, blank=True, verbose_name="Foto Traseira"
+    )
+    photo_left = models.ImageField(
+        upload_to="cars/photos/",
+        null=True,
+        blank=True,
+        verbose_name="Foto Lateral Esquerda",
+    )
+    photo_right = models.ImageField(
+        upload_to="cars/photos/",
+        null=True,
+        blank=True,
+        verbose_name="Foto Lateral Direita",
+    )
+    photo_interior = models.ImageField(
+        upload_to="cars/photos/", null=True, blank=True, verbose_name="Foto Interior"
+    )
 
     class Meta:
         verbose_name = "Veículo"
@@ -66,12 +92,10 @@ class Reservation(models.Model):
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="Criada em")
     updated_at = models.DateTimeField(auto_now=True, verbose_name="Atualizada em")
 
-    # Google Calendar Integration
     google_calendar_event_id = models.CharField(
         max_length=255, blank=True, null=True, verbose_name="ID Evento Google Calendar"
     )
 
-    # Status
     STATUS_CHOICES = [
         ("pending", "Pendente"),
         ("approved", "Aprovada"),
@@ -101,7 +125,6 @@ class Reservation(models.Model):
         if self.start_time < timezone.now():
             raise ValidationError("Não é possível criar reservas para datas passadas.")
 
-        # Verifica disponibilidade do veículo
         if not self.vehicle.is_available_for_period(
             self.start_time, self.end_time, exclude_reservation_id=self.pk
         ):
@@ -115,7 +138,6 @@ class Reservation(models.Model):
             old_instance = Reservation.objects.get(pk=self.pk)
             old_approved = old_instance.approved
 
-            # Se foi aprovada agora
             if not old_approved and self.approved:
                 self.approved_at = timezone.now()
                 if hasattr(self, "_approved_by_user"):
@@ -124,7 +146,6 @@ class Reservation(models.Model):
 
         super().save(*args, **kwargs)
 
-        # Sincroniza com Google Calendar após salvar
         if self.approved and not old_approved:
             self.sync_to_google_calendar()
         elif self.approved and self.google_calendar_event_id:
