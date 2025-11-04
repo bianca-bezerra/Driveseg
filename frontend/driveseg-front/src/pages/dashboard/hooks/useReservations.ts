@@ -1,5 +1,6 @@
 import {
   approveReservation,
+  cancelReservation,
   getReservations,
   postReservation,
   rejectReservation
@@ -27,7 +28,7 @@ export function useReservations() {
     staleTime: 0,
   })
 
-  console.log('atualizou as resevrations',allReservations)
+  console.log('atualizou as resevrations', allReservations)
 
   const reservations = useMemo(() => {
     if (canApprove) {
@@ -44,20 +45,13 @@ export function useReservations() {
     const today = new Date()
     today.setHours(0, 0, 0, 0)
 
-    const active = reservations.filter((r) => {
-      if (r.status !== 'approved' && r.status !== 'in_progress') return false
-
-      const startDate = new Date(r.start_time)
-      startDate.setHours(0, 0, 0, 0)
-
-      const endDate = new Date(r.end_time)
-      endDate.setHours(23, 59, 59, 999)
-
-      return startDate <= today && endDate >= today
-    }).length
+    const active = reservations.filter((r) =>
+      r.status === 'in_progress'
+    ).length
 
     return { total, approved, pending, active }
   }, [reservations])
+
 
   const createReservation = useMutation({
     mutationFn: postReservation,
@@ -102,6 +96,20 @@ export function useReservations() {
     },
   })
 
+
+
+  const cancel = useMutation({
+    mutationFn: ({ id }: { id: number }) =>
+      cancelReservation(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["reservations"] })
+      toast.success("Reserva cancelada")
+    },
+    onError: () => {
+      toast.error("Erro ao cancelar reserva")
+    },
+  })
+
   return {
     reservations,
     stats,
@@ -109,6 +117,7 @@ export function useReservations() {
     error,
     createReservation,
     approve,
-    reject
+    reject,
+    cancel
   }
 }

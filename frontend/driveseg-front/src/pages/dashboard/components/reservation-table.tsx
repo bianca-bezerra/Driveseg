@@ -1,7 +1,7 @@
 import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { formatDate, calculateDuration } from "@/utils/dashboard-utils"
-import { Calendar, Car, Clock, AlertCircle, CheckCircle2, XCircle, Loader } from "lucide-react"
+import { calculateDuration, formatDate } from "@/utils/dashboard-utils"
+import { AlertCircle, Calendar, Car, CheckCircle2, Clock, Loader, XCircle } from "lucide-react"
 import { ReservationActions } from "./reservation-actions"
 
 import type { Reservation } from "@/types/reservation-types"
@@ -23,7 +23,8 @@ export function ReservationTable({
   isActionLoading
 }: ReservationTableProps) {
   const { canApprove } = useUserRole()
-  console.log('can apprve?', canApprove)
+
+  console.log('reservations!', reservations)
 
   const getStatusBadge = (reservationStatus: string) => {
     const statusConfig: Record<string, { icon: any; label: string; className: string }> = {
@@ -55,7 +56,7 @@ export function ReservationTable({
     }
 
     const config = statusConfig[reservationStatus] || statusConfig.pending
-    console.log('status atual',config)
+    console.log('status atual', config)
 
     return (
       <Badge variant="outline" className={`flex items-center w-fit ${config.className}`}>
@@ -69,7 +70,7 @@ export function ReservationTable({
     return new Date(endTime) < new Date()
   }
 
-  const showActions = canApprove && onApprove
+  const showActions = canApprove && onApprove && reservations.some((res) => res.status == 'pending')
 
   return (
     <div className="space-y-4">
@@ -118,9 +119,7 @@ export function ReservationTable({
             <TableBody>
               {reservations.map((reservation) => {
                 const isPast = isPastReservation(reservation.end_time)
-                const isActionable = !isPast &&
-                  reservation.status !== 'cancelled' &&
-                  reservation.status !== 'completed'
+                const isActionable = !isPast && reservation.status == 'pending'
 
                 return (
                   <TableRow
@@ -192,10 +191,9 @@ export function ReservationTable({
                           <ReservationActions
                             reservationId={reservation.id}
                             reservationStatus={reservation.status}
-                            vehicleName={reservation.vehicle_name} 
+                            vehicleName={reservation.vehicle_name}
                             onApprove={onApprove}
                             onReject={onReject}
-                            onCancel={onCancel}
                             isLoading={isActionLoading}
                           />
                         )}

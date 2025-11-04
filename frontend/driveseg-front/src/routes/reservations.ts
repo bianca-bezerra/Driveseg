@@ -43,3 +43,8 @@ export async function rejectReservation(id: number, reason: string): Promise<Res
   const { data } = await api.post(`reservations/${id}/reject/`, { reason })
   return data
 }
+
+export async function cancelReservation(id: number): Promise<Reservation> {
+  const { data } = await api.delete(`reservations/${id}/`)
+  return data
+}

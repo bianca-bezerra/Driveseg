@@ -1,4 +1,3 @@
-import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -6,7 +5,8 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { CheckCircle2, XCircle, Ban, MoreVertical, Loader2 } from "lucide-react"
+import { CheckCircle2, Loader2, MoreVertical, XCircle } from "lucide-react"
+import { useState } from "react"
 
 import type { ReservationStatus } from "@/types/reservation-types"
 import { ApproveDialog, RejectDialog } from "./reservations-dialogs"
@@ -44,11 +44,14 @@ export function ReservationActions({
     setRejectOpen(false)
   }
 
-  const handleCancel = () => {
-    onCancel?.(reservationId)
-    setCancelOpen(false)
-  }
+  console.log('como eh?',reservationStatus)
 
+  if (reservationStatus === "approved") {
+    return <CheckCircle2 className="text-green-600" />;
+  }
+  if (reservationStatus === "cancelled") {
+    return <XCircle className="text-red-600" />;
+  }
   return (
     <>
       <DropdownMenu>
@@ -81,15 +84,6 @@ export function ReservationActions({
             </>
           )}
 
-          {(reservationStatus === 'approved' || reservationStatus === 'in_progress') && (
-            <DropdownMenuItem
-              onClick={() => setCancelOpen(true)}
-              className="text-orange-600 focus:text-orange-600 cursor-pointer"
-            >
-              <Ban className="mr-2 h-4 w-4" />
-              Cancelar
-            </DropdownMenuItem>
-          )}
         </DropdownMenuContent>
       </DropdownMenu>
 
@@ -107,12 +101,7 @@ export function ReservationActions({
         vehicleName={vehicleName}
       />
 
-      {/* <CancelDialog
-        open={cancelOpen}
-        onOpenChange={setCancelOpen}
-        onConfirm={handleCancel}
-        vehicleName={vehicleName}
-      /> */}
+
     </>
   )
 }

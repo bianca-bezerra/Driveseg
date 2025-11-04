@@ -24,6 +24,7 @@ export default function Dashboard() {
     error,
     createReservation,
     approve,
+    cancel,
     reject
   } = useReservations()
 
@@ -97,16 +98,14 @@ export default function Dashboard() {
       {reservations.length === 0 ? (
         <EmptyState onCreateClick={() => setOpen(true)} />
       ) : (
-        <Card>
-          <CardContent className="p-6">
-            <ReservationTable
-              reservations={reservations}
-              onApprove={canApprove ? (id) => approve.mutate(id) : undefined}
-              onReject={canApprove ? (id, reason) => reject.mutate({ id, reason }) : undefined}
-              isActionLoading={isActionLoading}
-            />
-          </CardContent>
-        </Card>
+
+        <ReservationTable
+          reservations={reservations}
+          onApprove={canApprove ? (id) => approve.mutate(id) : undefined}
+          onReject={canApprove ? (id, reason) => reject.mutate({ id, reason }) : undefined}
+          isActionLoading={isActionLoading}
+        />
+
       )}
 
       <ReservationForm

@@ -1,4 +1,3 @@
-# serializers.py
 from rest_framework import serializers
 from django.contrib.auth.models import User
 from .models import Car, Reservation, Maintenance, Incident, UserProfile
@@ -6,16 +5,15 @@ from django.contrib.auth.password_validation import validate_password
 from rest_framework.validators import UniqueValidator
 
 
-# ==================== USER SERIALIZERS ====================
-
 class UserProfileSerializer(serializers.ModelSerializer):
     class Meta:
         model = UserProfile
-        fields = ['role']
+        fields = ["role"]
 
 
 class UserSerializer(serializers.ModelSerializer):
     """Serializer completo de usuário com role e profile"""
+
     full_name = serializers.SerializerMethodField()
     role = serializers.CharField(source="profile.role", read_only=True)
     profile = UserProfileSerializer(read_only=True)
@@ -42,6 +40,7 @@ class UserSerializer(serializers.ModelSerializer):
 
 class DriverSerializer(serializers.ModelSerializer):
     """Serializer simplificado para listar motoristas"""
+
     full_name = serializers.SerializerMethodField()
     role = serializers.CharField(source="profile.role", read_only=True)
 
@@ -55,10 +54,9 @@ class DriverSerializer(serializers.ModelSerializer):
         return full_name.strip() if full_name.strip() else obj.username
 
 
-# ==================== CAR SERIALIZERS ====================
-
 class CarSerializer(serializers.ModelSerializer):
     """Serializer completo de veículo com fotos e disponibilidade"""
+
     is_currently_available = serializers.SerializerMethodField()
     total_reservations = serializers.SerializerMethodField()
     photos = serializers.SerializerMethodField()
@@ -86,6 +84,7 @@ class CarSerializer(serializers.ModelSerializer):
     def get_is_currently_available(self, obj):
         """Verifica se o carro está disponível agora"""
         from django.utils import timezone
+
         now = timezone.now()
         return obj.is_available_for_period(now, now)
 
@@ -120,55 +119,48 @@ class CarSerializer(serializers.ModelSerializer):
 
 class CarSimpleSerializer(serializers.ModelSerializer):
     """Serializer simples de veículo para listagens"""
+
     class Meta:
         model = Car
         fields = ["id", "plate", "model", "year", "color", "available"]
 
 
-# ==================== RESERVATION SERIALIZERS ====================
-
 class ReservationListSerializer(serializers.ModelSerializer):
     """Serializer para listagem de reservas - COMPLETO para o frontend"""
-    # Informações do motorista
+
     driver_id = serializers.IntegerField(source="driver.id", read_only=True)
     driver_name = serializers.SerializerMethodField()
     driver_username = serializers.CharField(source="driver.username", read_only=True)
-    
-    # Informações do veículo
+
     vehicle_id = serializers.IntegerField(source="vehicle.id", read_only=True)
     vehicle_name = serializers.SerializerMethodField()
     vehicle_plate = serializers.CharField(source="vehicle.plate", read_only=True)
-    
-    # Status e aprovação
+
     status_display = serializers.CharField(source="get_status_display", read_only=True)
-    approved_by_id = serializers.IntegerField(source="approved_by.id", read_only=True, allow_null=True)
+    approved_by_id = serializers.IntegerField(
+        source="approved_by.id", read_only=True, allow_null=True
+    )
     approved_by_name = serializers.SerializerMethodField()
-    
-    # Extras
+
     duration_hours = serializers.FloatField(read_only=True)
 
     class Meta:
         model = Reservation
         fields = [
             "id",
-            # Veículo
             "vehicle",
             "vehicle_id",
             "vehicle_name",
             "vehicle_plate",
-            # Motorista
             "driver",
             "driver_id",
             "driver_name",
             "driver_username",
-            # Datas e horários
             "start_time",
             "end_time",
             "duration_hours",
-            # Informações da reserva
             "destination",
             "purpose",
-            # Status e aprovação
             "status",
             "status_display",
             "approved",
@@ -177,7 +169,6 @@ class ReservationListSerializer(serializers.ModelSerializer):
             "approved_by_name",
             "approved_at",
             "rejection_reason",
-            # Metadados
             "created_at",
             "updated_at",
             "google_calendar_event_id",
@@ -207,39 +198,34 @@ class ReservationListSerializer(serializers.ModelSerializer):
 
 class ReservationDetailSerializer(serializers.ModelSerializer):
     """Serializer detalhado de reserva com objetos aninhados"""
+
     driver = UserSerializer(read_only=True)
     vehicle = CarSerializer(read_only=True)
     approved_by = UserSerializer(read_only=True)
-    
+
     driver_id = serializers.IntegerField(write_only=True, required=False)
     vehicle_id = serializers.IntegerField(write_only=True)
-    
+
     duration_hours = serializers.FloatField(read_only=True)
 
     class Meta:
         model = Reservation
         fields = [
             "id",
-           
             "vehicle",
             "driver",
             "approved_by",
-           
             "vehicle_id",
             "driver_id",
-      
             "start_time",
             "end_time",
             "duration_hours",
-            # Informações
             "destination",
             "purpose",
-            # Status
             "status",
             "approved",
             "approved_at",
             "rejection_reason",
-            # Metadados
             "created_at",
             "updated_at",
             "google_calendar_event_id",
@@ -259,19 +245,19 @@ class ReservationDetailSerializer(serializers.ModelSerializer):
         end_time = data.get("end_time")
         vehicle_id = data.get("vehicle_id")
 
-        # Validação de datas
         if end_time and start_time and end_time <= start_time:
             raise serializers.ValidationError(
                 {"end_time": "A data de término deve ser posterior à data de início."}
             )
 
-        # Validação de disponibilidade do veículo
         if vehicle_id and start_time and end_time:
             try:
                 vehicle = Car.objects.get(id=vehicle_id)
                 exclude_id = self.instance.id if self.instance else None
 
-                if not vehicle.is_available_for_period(start_time, end_time, exclude_id):
+                if not vehicle.is_available_for_period(
+                    start_time, end_time, exclude_id
+                ):
                     raise serializers.ValidationError(
                         {"vehicle": "Veículo já reservado para este período."}
                     )
@@ -287,7 +273,6 @@ class ReservationDetailSerializer(serializers.ModelSerializer):
         request = self.context.get("request")
         user = request.user if request else None
 
-        # Define o motorista
         if "driver_id" not in validated_data:
             if user and user.is_authenticated:
                 validated_data["driver_id"] = user.id
@@ -296,7 +281,6 @@ class ReservationDetailSerializer(serializers.ModelSerializer):
                     {"driver_id": "É necessário especificar um motorista."}
                 )
         else:
-            # Verifica permissão para criar reserva para outro usuário
             if user and user.is_authenticated:
                 user_role = (
                     getattr(user.profile, "role", "motorista")
@@ -307,10 +291,11 @@ class ReservationDetailSerializer(serializers.ModelSerializer):
                 if validated_data["driver_id"] != user.id:
                     if user_role not in ["admin", "coordenador"] and not user.is_staff:
                         raise serializers.ValidationError(
-                            {"driver_id": "Você não tem permissão para criar reservas para outros usuários."}
+                            {
+                                "driver_id": "Você não tem permissão para criar reservas para outros usuários."
+                            }
                         )
 
-        # Status inicial sempre pending
         validated_data["status"] = "pending"
         validated_data["approved"] = False
 
@@ -319,7 +304,7 @@ class ReservationDetailSerializer(serializers.ModelSerializer):
 
 class ReservationCreateSerializer(serializers.ModelSerializer):
     """Serializer específico para criação de reservas (mais simples)"""
-    
+
     class Meta:
         model = Reservation
         fields = [
@@ -344,7 +329,6 @@ class ReservationCreateSerializer(serializers.ModelSerializer):
                 {"start_time": "Não é possível criar reservas para datas passadas."}
             )
 
-        # Verifica disponibilidade do veículo
         vehicle = data["vehicle"]
         if not vehicle.is_available_for_period(data["start_time"], data["end_time"]):
             raise serializers.ValidationError(
@@ -361,17 +345,14 @@ class ReservationCreateSerializer(serializers.ModelSerializer):
             validated_data["status"] = "pending"
             validated_data["approved"] = False
         else:
-            raise serializers.ValidationError(
-                {"driver": "Usuário não autenticado."}
-            )
+            raise serializers.ValidationError({"driver": "Usuário não autenticado."})
 
         return super().create(validated_data)
 
 
-# ==================== MAINTENANCE SERIALIZERS ====================
-
 class MaintenanceSerializer(serializers.ModelSerializer):
     """Serializer de manutenção"""
+
     vehicle_info = serializers.CharField(source="vehicle.__str__", read_only=True)
     vehicle_plate = serializers.CharField(source="vehicle.plate", read_only=True)
     type_display = serializers.CharField(source="get_type_display", read_only=True)
@@ -395,15 +376,18 @@ class MaintenanceSerializer(serializers.ModelSerializer):
         read_only_fields = ["created_at"]
 
 
-# ==================== INCIDENT SERIALIZERS ====================
-
 class IncidentSerializer(serializers.ModelSerializer):
     """Serializer de ocorrências"""
+
     vehicle_info = serializers.CharField(source="vehicle.__str__", read_only=True)
     vehicle_plate = serializers.CharField(source="vehicle.plate", read_only=True)
-    reservation_info = serializers.CharField(source="reservation.__str__", read_only=True, allow_null=True)
+    reservation_info = serializers.CharField(
+        source="reservation.__str__", read_only=True, allow_null=True
+    )
     reported_by_name = serializers.SerializerMethodField()
-    severity_display = serializers.CharField(source="get_severity_display", read_only=True)
+    severity_display = serializers.CharField(
+        source="get_severity_display", read_only=True
+    )
 
     class Meta:
         model = Incident
@@ -442,18 +426,14 @@ class IncidentSerializer(serializers.ModelSerializer):
         return super().create(validated_data)
 
 
-# ==================== AUTH SERIALIZERS ====================
-
 class RegisterSerializer(serializers.ModelSerializer):
     """Serializer para registro de novos usuários"""
+
     email = serializers.EmailField(
-        required=True, 
-        validators=[UniqueValidator(queryset=User.objects.all())]
+        required=True, validators=[UniqueValidator(queryset=User.objects.all())]
     )
     password = serializers.CharField(
-        write_only=True, 
-        required=True, 
-        validators=[validate_password]
+        write_only=True, required=True, validators=[validate_password]
     )
     password2 = serializers.CharField(write_only=True, required=True)
 
@@ -474,29 +454,24 @@ class RegisterSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         if attrs["password"] != attrs["password2"]:
-            raise serializers.ValidationError(
-                {"password": "As senhas não coincidem."}
-            )
+            raise serializers.ValidationError({"password": "As senhas não coincidem."})
         return attrs
 
     def create(self, validated_data):
         validated_data.pop("password2")
         user = User.objects.create_user(**validated_data)
-        
-        # Cria o profile automaticamente se não existir
-        if not hasattr(user, 'profile'):
-            UserProfile.objects.create(user=user, role='motorista')
-        
+
+        if not hasattr(user, "profile"):
+            UserProfile.objects.create(user=user, role="motorista")
+
         return user
 
 
 class ChangePasswordSerializer(serializers.Serializer):
     """Serializer para mudança de senha"""
+
     old_password = serializers.CharField(required=True)
-    new_password = serializers.CharField(
-        required=True, 
-        validators=[validate_password]
-    )
+    new_password = serializers.CharField(required=True, validators=[validate_password])
     new_password2 = serializers.CharField(required=True)
 
     def validate(self, attrs):
@@ -509,5 +484,6 @@ class ChangePasswordSerializer(serializers.Serializer):
 
 class LoginSerializer(serializers.Serializer):
     """Serializer para login"""
+
     username = serializers.CharField(required=True)
     password = serializers.CharField(required=True, write_only=True)
