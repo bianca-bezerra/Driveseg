@@ -1,612 +1,441 @@
-from rest_framework import viewsets, status, filters
+from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from rest_framework.parsers import MultiPartParser, FormParser
-from rest_framework.permissions import AllowAny, IsAuthenticated
-from rest_framework_simplejwt.tokens import RefreshToken
-from django_filters.rest_framework import DjangoFilterBackend
-from django.utils import timezone
-from django.contrib.auth.models import User
-from .models import Car, Reservation, Maintenance, Incident, UserProfile
-from .permissions import IsCoordinatorOrAdmin, IsOwnerOrCoordinator
-from rest_framework_simplejwt.tokens import RefreshToken, TokenError
-from .serializers import RegisterSerializer, UserSerializer, ChangePasswordSerializer
-
-from .serializers import (
-    CarSerializer,
-    ReservationListSerializer,
-    ReservationDetailSerializer,
-    MaintenanceSerializer,
-    IncidentSerializer,
-    DriverSerializer,
-    RegisterSerializer,
-    ChangePasswordSerializer,
-    UserSerializer,
-)
-from drf_spectacular.utils import extend_schema, OpenApiExample
-from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework_simplejwt.tokens import RefreshToken
 from django.contrib.auth import authenticate
+from django.utils import timezone
+from django.contrib.auth.models import User
+from drf_spectacular.utils import extend_schema, extend_schema_view, OpenApiParameter, OpenApiResponse
+from drf_spectacular.types import OpenApiTypes
 
-class AuthViewSet(viewsets.ViewSet):
-    """
-    Endpoints de autenticação e gerenciamento de usuário
-    """
+from .models import Reservation, Car, Maintenance, Incident, UserProfile
+from .serializers import (
+    ReservationListSerializer,
+    ReservationDetailSerializer,
+    ReservationCreateSerializer,
+    CarSerializer,
+    CarSimpleSerializer,
+    MaintenanceSerializer,
+    IncidentSerializer,
+    UserSerializer,
+    DriverSerializer,
+    RegisterSerializer,
+    LoginSerializer,
+    ChangePasswordSerializer,
+)
+from .permissions import IsCoordinatorOrAdmin, IsOwnerOrCoordinator, IsDriver
 
+class AuthViewSet(viewsets.GenericViewSet):
     permission_classes = [AllowAny]
+    serializer_class = LoginSerializer
 
     @extend_schema(
-        request=RegisterSerializer,
-        responses={201: UserSerializer},
-        examples=[OpenApiExample(
-            'Exemplo Register',
-            value={
-                "username": "usuario123",
-                "password": "senha123",
-                "password2": "senha123",
-                "email": "usuario@email.com",
-                "first_name": "Nome",
-                "last_name": "Sobrenome"
-            }
-        )]
+        summary="Usuário autenticado",
+        description="Retorna informações completas do usuário logado",
+        tags=['Auth'],
+        responses={
+            200: UserSerializer,
+            401: OpenApiResponse(description='Não autenticado'),
+        }
     )
-    @action(detail=False, methods=["post"], permission_classes=[AllowAny])
-    def register(self, request):
-        serializer = RegisterSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        user = serializer.save()
-
-        return Response({
-            "user": UserSerializer(user).data,
-            "message": "Usuário criado com sucesso!",
-        }, status=status.HTTP_201_CREATED)
-
-    @extend_schema(
-        request=dict,
-        responses={200: dict},
-        examples=[OpenApiExample(
-            'Exemplo Login',
-            value={
-                "username": "usuario123",
-                "password": "senha123"
-            }
-        )]
-    )
-    @action(detail=False, methods=["post"], permission_classes=[AllowAny])
-    def login(self, request):
-        username = request.data.get("username")
-        password = request.data.get("password")
-        user = authenticate(request, username=username, password=password)
-        if user is None:
-            return Response({"error": "Credenciais inválidas"}, status=status.HTTP_401_UNAUTHORIZED)
-
-        refresh = RefreshToken.for_user(user)
-        return Response({
-            "username": str(username),
-            "refresh": str(refresh),
-            "access": str(refresh.access_token),
-        })
-
-    @extend_schema(
-        request=None,
-        responses={200: UserSerializer}
-    )
-    @action(detail=False, methods=["get"], permission_classes=[IsAuthenticated])
+    @action(detail=False, methods=['get'], permission_classes=[IsAuthenticated])
     def me(self, request):
         serializer = UserSerializer(request.user)
         return Response(serializer.data)
 
     @extend_schema(
-        request=ChangePasswordSerializer,
-        responses={200: dict},
-        examples=[OpenApiExample(
-            'Exemplo Change Password',
-            value={
-                "old_password": "senha123",
-                "new_password": "novaSenha123",
-                "new_password2": "novaSenha123"
-            }
-        )]
+        summary="Login",
+        description="Autentica um usuário e retorna tokens JWT (access e refresh)",
+        tags=['Auth'],
+        request=LoginSerializer,
+        responses={
+            200: {
+                'type': 'object',
+                'properties': {
+                    'access': {'type': 'string'},
+                    'refresh': {'type': 'string'},
+                    'user': {'type': 'object'}
+                }
+            },
+            400: OpenApiResponse(description='Credenciais inválidas'),
+        }
     )
-    @action(detail=False, methods=["put"], permission_classes=[IsAuthenticated])
-    def change_password(self, request):
-        serializer = ChangePasswordSerializer(data=request.data)
+    @action(detail=False, methods=['post'], permission_classes=[AllowAny])
+    def login(self, request):
+        serializer = LoginSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        user = request.user
-        if not user.check_password(serializer.validated_data["old_password"]):
-            return Response({"error": "Senha antiga incorreta"}, status=status.HTTP_400_BAD_REQUEST)
+        username = serializer.validated_data['username']
+        password = serializer.validated_data['password']
 
-        user.set_password(serializer.validated_data["new_password"])
-        user.save()
-        return Response({"message": "Senha alterada com sucesso!"})
+        user = authenticate(username=username, password=password)
 
-    @extend_schema(
-        request=None,
-        responses={200: dict}
-    )
-    @action(detail=False, methods=["post"], permission_classes=[IsAuthenticated])
-    def logout(self, request):
+        if user is None:
+            return Response({'error': 'Credenciais inválidas'}, status=status.HTTP_400_BAD_REQUEST)
+
+        if not hasattr(user, 'profile'):
+            UserProfile.objects.create(user=user, role='motorista')
+
+        refresh = RefreshToken.for_user(user)
+
         return Response({
-            "message": "Logout realizado com sucesso!",
-            "info": "Remova os tokens do armazenamento local. Eles expirarão naturalmente."
+            'access': str(refresh.access_token),
+            'refresh': str(refresh),
+            'user': UserSerializer(user).data
         })
 
     @extend_schema(
-        request=dict,
-        responses={200: dict},
-        examples=[OpenApiExample(
-            'Exemplo Refresh',
-            value={"refresh": "<jwt_refresh_token>"}
-        )]
-    )
-    @action(detail=False, methods=["post"], permission_classes=[AllowAny])
-    def refresh(self, request):
-        refresh_token = request.data.get("refresh")
-        if not refresh_token:
-            return Response({"error": "refresh token obrigatório"}, status=status.HTTP_400_BAD_REQUEST)
-        try:
-            refresh = RefreshToken(refresh_token)
-            # gera novo access token
-            access = str(refresh.access_token)
-            # rotaciona o refresh token
-            refresh.set_jti()
-            refresh_token_new = str(refresh)
-            return Response({
-                "access": access,
-                "refresh": refresh_token_new
-            })
-        except Exception:
-            return Response({"error": "refresh token inválido"}, status=status.HTTP_400_BAD_REQUEST)
-
-
-class DriverViewSet(viewsets.ReadOnlyModelViewSet):
-    """
-    ViewSet para listar motoristas.
-    Apenas leitura (GET).
-    
-    Endpoints:
-    - GET /api/drivers/ - Lista todos os motoristas
-    - GET /api/drivers/{id}/ - Detalhe de um motorista
-    - GET /api/drivers/all_users/ - Lista todos os usuários (admin/coordenador)
-    """
-
-    serializer_class = DriverSerializer
-    permission_classes = [IsAuthenticated]
-    filter_backends = [filters.SearchFilter, filters.OrderingFilter]
-    search_fields = ["username", "first_name", "last_name"]
-    ordering_fields = ["username", "first_name", "last_name"]
-    ordering = ["first_name"]
-
-    def get_queryset(self):
-        """Retorna todos os usuários que tem perfil de motorista"""
-        return User.objects.filter(profile__role="motorista").select_related("profile")
-
-    @action(detail=False, methods=["get"], permission_classes=[IsCoordinatorOrAdmin])
-    def all_users(self, request):
-        """
-        Endpoint para listar TODOS os usuários (APENAS admin/coordenador).
-        GET /api/drivers/all_users/
-        """
-        users = User.objects.all().select_related("profile")
-        serializer = self.get_serializer(users, many=True)
-        return Response(serializer.data)
-
-
-class CarViewSet(viewsets.ModelViewSet):
-    """
-    ViewSet para gerenciar veículos
-    
-    Endpoints:
-    - GET /api/cars/ - Lista todos os veículos
-    - POST /api/cars/ - Cria novo veículo (admin/coordenador)
-    - GET /api/cars/{id}/ - Detalhe de um veículo
-    - PUT/PATCH /api/cars/{id}/ - Atualiza veículo (admin/coordenador)
-    - DELETE /api/cars/{id}/ - Remove veículo (admin/coordenador)
-    - GET /api/cars/available/ - Lista veículos disponíveis
-    - GET /api/cars/{id}/availability/ - Verifica disponibilidade em período
-    - POST /api/cars/{id}/upload_photo/ - Upload de foto (admin/coordenador)
-    - DELETE /api/cars/{id}/delete_photo/ - Remove foto (admin/coordenador)
-    """
-
-    queryset = Car.objects.all()
-    serializer_class = CarSerializer
-    parser_classes = (MultiPartParser, FormParser)
-    filter_backends = [
-        DjangoFilterBackend,
-        filters.SearchFilter,
-        filters.OrderingFilter,
-    ]
-    filterset_fields = ["available", "year"]
-    search_fields = ["plate", "model"]
-    ordering_fields = ["plate", "model", "year"]
-
-    def get_permissions(self):
-        """
-        Define permissões por ação:
-        - list, retrieve, available, availability: Qualquer um autenticado
-        - create, update, partial_update, destroy, upload_photo, delete_photo: Apenas admin/coordenador
-        """
-        if self.action in ["list", "retrieve", "available", "availability"]:
-            permission_classes = [IsAuthenticated]
-        else:
-            permission_classes = [IsCoordinatorOrAdmin]
-        return [permission() for permission in permission_classes]
-
-    @action(detail=False, methods=["get"])
-    def available(self, request):
-        """
-        Lista veículos disponíveis
-        GET /api/cars/available/
-        """
-        cars = self.queryset.filter(available=True)
-        serializer = self.get_serializer(cars, many=True)
-        return Response(serializer.data)
-
-    @action(detail=True, methods=["get"])
-    def availability(self, request, pk=None):
-        """
-        Verifica disponibilidade do veículo em um período
-        GET /api/cars/{id}/availability/?start_time=2024-01-01T10:00:00Z&end_time=2024-01-01T18:00:00Z
-        """
-        car = self.get_object()
-        start_time = request.query_params.get("start_time")
-        end_time = request.query_params.get("end_time")
-
-        if not start_time or not end_time:
-            return Response(
-                {"error": "start_time e end_time são obrigatórios"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        from django.utils.dateparse import parse_datetime
-
-        start = parse_datetime(start_time)
-        end = parse_datetime(end_time)
-
-        is_available = car.is_available_for_period(start, end)
-
-        return Response({"available": is_available, "vehicle": CarSerializer(car).data})
-
-    @action(detail=True, methods=["post"], parser_classes=[MultiPartParser, FormParser])
-    def upload_photo(self, request, pk=None):
-        """
-        Upload de foto específica do carro (APENAS admin/coordenador)
-        POST /api/cars/{id}/upload_photo/
-        Body (form-data):
-            photo_type: main|front|back|left|right|interior
-            file: <arquivo_imagem>
-        """
-        car = self.get_object()
-        photo_type = request.data.get("photo_type")
-        photo_file = request.FILES.get("file")
-
-        if not photo_type or not photo_file:
-            return Response(
-                {"error": "photo_type e file são obrigatórios"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        valid_types = ["main", "front", "back", "left", "right", "interior"]
-        if photo_type not in valid_types:
-            return Response(
-                {"error": f"photo_type deve ser um de: {', '.join(valid_types)}"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        field_name = f"photo_{photo_type}"
-        old_photo = getattr(car, field_name)
-        if old_photo:
-            old_photo.delete(save=False)
-
-        setattr(car, field_name, photo_file)
-        car.save()
-
-        serializer = self.get_serializer(car)
-        return Response(
-            {
-                "message": f"Foto {photo_type} atualizada com sucesso",
-                "car": serializer.data,
+        summary="Logout",
+        description="Invalida o refresh token do usuário",
+        tags=['Auth'],
+        request={
+            'application/json': {
+                'type': 'object',
+                'properties': {
+                    'refresh': {'type': 'string'}
+                },
+                'required': ['refresh']
             }
-        )
+        },
+        responses={
+            200: {'type': 'object', 'properties': {'message': {'type': 'string'}}},
+            400: OpenApiResponse(description='Refresh token inválido'),
+        }
+    )
+    @action(detail=False, methods=['post'], permission_classes=[IsAuthenticated])
+    def logout(self, request):
+        try:
+            refresh_token = request.data.get('refresh')
+            if not refresh_token:
+                return Response({'error': 'Refresh token é obrigatório'}, status=status.HTTP_400_BAD_REQUEST)
+            token = RefreshToken(refresh_token)
+            token.blacklist()
+            return Response({'message': 'Logout realizado com sucesso'})
+        except Exception:
+            return Response({'error': 'Token inválido'}, status=status.HTTP_400_BAD_REQUEST)
 
-    @action(detail=True, methods=["delete"])
-    def delete_photo(self, request, pk=None):
-        """
-        Remove uma foto específica (APENAS admin/coordenador)
-        DELETE /api/cars/{id}/delete_photo/?photo_type=main
-        """
-        car = self.get_object()
-        photo_type = request.query_params.get("photo_type")
+    @extend_schema(
+        summary="Registrar usuário",
+        description="Cria uma nova conta de usuário no sistema",
+        tags=['Auth'],
+        request=RegisterSerializer,
+        responses={
+            201: {
+                'type': 'object',
+                'properties': {
+                    'user': {'type': 'object'},
+                    'access': {'type': 'string'},
+                    'refresh': {'type': 'string'},
+                    'message': {'type': 'string'}
+                }
+            },
+            400: OpenApiResponse(description='Dados inválidos'),
+        }
+    )
+    @action(detail=False, methods=['post'], permission_classes=[AllowAny])
+    def register(self, request):
+        serializer = RegisterSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user = serializer.save()
 
-        if not photo_type:
-            return Response(
-                {"error": "photo_type é obrigatório"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        if not hasattr(user, 'profile'):
+            UserProfile.objects.create(user=user, role='motorista')
 
-        field_name = f"photo_{photo_type}"
-        photo = getattr(car, field_name, None)
+        refresh = RefreshToken.for_user(user)
+        return Response({
+            'user': UserSerializer(user).data,
+            'access': str(refresh.access_token),
+            'refresh': str(refresh),
+            'message': 'Usuário criado com sucesso'
+        }, status=status.HTTP_201_CREATED)
 
-        if photo:
-            photo.delete(save=True)
-            return Response({"message": f"Foto {photo_type} removida com sucesso"})
+    @extend_schema(
+        summary="Alterar senha",
+        description="Permite que o usuário autenticado altere sua senha",
+        tags=['Auth'],
+        request=ChangePasswordSerializer,
+        responses={
+            200: {'type': 'object', 'properties': {'message': {'type': 'string'}}},
+            400: OpenApiResponse(description='Senha antiga incorreta ou senhas não coincidem'),
+        }
+    )
+    @action(detail=False, methods=['post'], permission_classes=[IsAuthenticated])
+    def change_password(self, request):
+        serializer = ChangePasswordSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user = request.user
 
-        return Response(
-            {"error": "Foto não encontrada"}, status=status.HTTP_404_NOT_FOUND
-        )
+        if not user.check_password(serializer.validated_data['old_password']):
+            return Response({'error': 'Senha antiga incorreta'}, status=status.HTTP_400_BAD_REQUEST)
+
+        user.set_password(serializer.validated_data['new_password'])
+        user.save()
+        return Response({'message': 'Senha alterada com sucesso'})
+
+    @extend_schema(
+        summary="Refresh token",
+        description="Gera um novo access token usando o refresh token",
+        tags=['Auth'],
+        request={
+            'application/json': {
+                'type': 'object',
+                'properties': {'refresh': {'type': 'string'}},
+                'required': ['refresh']
+            }
+        },
+        responses={200: {'type': 'object', 'properties': {'access': {'type': 'string'}}},
+                   400: OpenApiResponse(description='Refresh token inválido')}
+    )
+    @action(detail=False, methods=['post'], permission_classes=[AllowAny])
+    def refresh_token(self, request):
+        try:
+            refresh_token = request.data.get('refresh')
+            if not refresh_token:
+                return Response({'error': 'Refresh token é obrigatório'}, status=status.HTTP_400_BAD_REQUEST)
+            token = RefreshToken(refresh_token)
+            return Response({'access': str(token.access_token)})
+        except Exception:
+            return Response({'error': 'Token inválido ou expirado'}, status=status.HTTP_400_BAD_REQUEST)
 
 
-class ReservationViewSet(viewsets.ModelViewSet):
-    """
-    ViewSet para gerenciar reservas
-    
-    Endpoints:
-    - GET /api/reservations/ - Lista reservas (motorista vê apenas suas)
-    - POST /api/reservations/ - Cria nova reserva
-    - GET /api/reservations/{id}/ - Detalhe de uma reserva
-    - PUT/PATCH /api/reservations/{id}/ - Atualiza reserva (dono ou admin/coordenador)
-    - DELETE /api/reservations/{id}/ - Remove reserva (dono ou admin/coordenador)
-    - POST /api/reservations/{id}/approve/ - Aprova reserva (admin/coordenador)
-    - POST /api/reservations/{id}/start_trip/ - Inicia viagem (motorista)
-    - POST /api/reservations/{id}/complete_trip/ - Finaliza viagem (motorista)
-    """
-
-    queryset = Reservation.objects.select_related("vehicle", "driver", "approved_by")
+@extend_schema_view(
+    list=extend_schema(summary="Listar usuários", description="Lista todos os usuários do sistema", tags=['Users']),
+    retrieve=extend_schema(summary="Detalhes do usuário", description="Retorna informações detalhadas de um usuário", tags=['Users'])
+)
+class UserViewSet(viewsets.ReadOnlyModelViewSet):
+    queryset = User.objects.select_related('profile').all()
+    serializer_class = UserSerializer
     permission_classes = [IsAuthenticated]
-    filter_backends = [
-        DjangoFilterBackend,
-        filters.SearchFilter,
-        filters.OrderingFilter,
-    ]
-    filterset_fields = ["approved", "status", "vehicle", "driver"]
-    search_fields = ["destination", "vehicle__plate"]
-    ordering_fields = ["start_time", "created_at"]
-    ordering = ["-created_at"]
+
+    @extend_schema(tags=['Users'])
+    @action(detail=False, methods=['get'])
+    def me(self, request):
+        serializer = self.get_serializer(request.user)
+        return Response(serializer.data)
+
+    @extend_schema(tags=['Users'])
+    @action(detail=False, methods=['get'])
+    def drivers(self, request):
+        drivers = User.objects.filter(profile__role='motorista')
+        serializer = DriverSerializer(drivers, many=True, context={'request': request})
+        return Response(serializer.data)
+
+
+@extend_schema_view(
+    list=extend_schema(summary="Listar veículos", tags=['Cars']),
+    retrieve=extend_schema(summary="Detalhes do veículo", tags=['Cars']),
+    create=extend_schema(summary="Criar veículo", tags=['Cars']),
+    update=extend_schema(summary="Atualizar veículo", tags=['Cars']),
+    partial_update=extend_schema(summary="Atualizar parcialmente veículo", tags=['Cars']),
+    destroy=extend_schema(summary="Deletar veículo", tags=['Cars'])
+)
+class CarViewSet(viewsets.ModelViewSet):
+    queryset = Car.objects.all()
+    permission_classes = [IsAuthenticated]
 
     def get_serializer_class(self):
-        if self.action == "list":
-            return ReservationListSerializer
-        return ReservationDetailSerializer
+        if self.action == 'list':
+            return CarSimpleSerializer
+        return CarSerializer
 
-    def get_queryset(self):
-        """
-        Filtros adicionais + Lógica de permissão:
-        - Motoristas: veem apenas suas reservas
-        - Coordenador/Admin: veem todas
-        """
-        queryset = super().get_queryset()
-        user = self.request.user
+    @extend_schema(tags=['Cars'])
+    @action(detail=True, methods=['get'])
+    def availability(self, request, pk=None):
+        car = self.get_object()
+        start_time = request.query_params.get('start_time')
+        end_time = request.query_params.get('end_time')
 
-        # Se for motorista, só vê suas reservas
-        if hasattr(user, "profile") and user.profile.role == "motorista":
-            queryset = queryset.filter(driver=user)
+        if not start_time or not end_time:
+            return Response({'error': 'start_time e end_time são obrigatórios'}, status=status.HTTP_400_BAD_REQUEST)
 
-        start_date = self.request.query_params.get("start_date")
-        end_date = self.request.query_params.get("end_date")
+        try:
+            from datetime import datetime
+            start = datetime.fromisoformat(start_time.replace('Z', '+00:00'))
+            end = datetime.fromisoformat(end_time.replace('Z', '+00:00'))
+        except ValueError:
+            return Response({'error': 'Formato de data inválido. Use ISO 8601'}, status=status.HTTP_400_BAD_REQUEST)
 
-        if start_date:
-            queryset = queryset.filter(start_time__gte=start_date)
-        if end_date:
-            queryset = queryset.filter(end_time__lte=end_date)
+        available = car.is_available_for_period(start, end)
+        return Response({'available': available, 'vehicle': CarSerializer(car, context={'request': request}).data})
 
-        return queryset
-
-    def get_permissions(self):
-        """
-        Define permissões por ação:
-        - approve: Apenas coordenador/admin
-        - update, partial_update, destroy: Dono da reserva OU coordenador/admin
-        - Resto: Autenticado
-        """
-        if self.action == "approve":
-            permission_classes = [IsCoordinatorOrAdmin]
-        elif self.action in ["update", "partial_update", "destroy"]:
-            permission_classes = [IsOwnerOrCoordinator]
-        else:
-            permission_classes = [IsAuthenticated]
-        return [permission() for permission in permission_classes]
-
-    @action(detail=True, methods=["post"], permission_classes=[IsCoordinatorOrAdmin])
-    def approve(self, request, pk=None):
-        """
-        Aprova uma reserva (APENAS coordenador/admin)
-        POST /api/reservations/{id}/approve/
-        """
-        reservation = self.get_object()
-
-        if reservation.approved:
-            return Response(
-                {"error": "Reserva já aprovada"}, status=status.HTTP_400_BAD_REQUEST
-            )
-
-        reservation.approved = True
-        reservation.approved_at = timezone.now()
-        reservation.status = "approved"
-        reservation.approved_by = request.user
-        reservation.save()
-
-        serializer = self.get_serializer(reservation)
-        return Response(
-            {
-                "message": "Reserva aprovada com sucesso",
-                "reservation": serializer.data,
-            }
-        )
-
-    @action(detail=True, methods=["post"])
-    def start_trip(self, request, pk=None):
-        """
-        Inicia a viagem (apenas o motorista da reserva)
-        POST /api/reservations/{id}/start_trip/
-        """
-        reservation = self.get_object()
-
-        if reservation.driver != request.user:
-            return Response(
-                {"error": "Apenas o motorista pode iniciar a viagem"},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        if reservation.status != "approved":
-            return Response(
-                {"error": "Reserva não está aprovada"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        reservation.status = "in_progress"
-        reservation.save()
-
-        return Response({"message": "Viagem iniciada"})
-
-    @action(detail=True, methods=["post"])
-    def complete_trip(self, request, pk=None):
-        """
-        Finaliza a viagem (apenas o motorista da reserva)
-        POST /api/reservations/{id}/complete_trip/
-        """
-        reservation = self.get_object()
-
-        # Verifica se é o motorista da reserva
-        if reservation.driver != request.user:
-            return Response(
-                {"error": "Apenas o motorista pode finalizar a viagem"},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        reservation.status = "completed"
-        reservation.save()
-        reservation.vehicle.save()
-
-        return Response({"message": "Viagem finalizada"})
-
-
-# ==================== MAINTENANCE ====================
-
-
-class MaintenanceViewSet(viewsets.ModelViewSet):
-    """
-    ViewSet para gerenciar manutenções
-    
-    Endpoints:
-    - GET /api/maintenances/ - Lista todas as manutenções
-    - POST /api/maintenances/ - Cria nova manutenção (admin/coordenador)
-    - GET /api/maintenances/{id}/ - Detalhe de uma manutenção
-    - PUT/PATCH /api/maintenances/{id}/ - Atualiza manutenção (admin/coordenador)
-    - DELETE /api/maintenances/{id}/ - Remove manutenção (admin/coordenador)
-    - GET /api/maintenances/upcoming/ - Lista manutenções futuras
-    - GET /api/maintenances/by_vehicle/?vehicle_id=1 - Histórico por veículo
-    """
-
-    queryset = Maintenance.objects.select_related("vehicle")
-    serializer_class = MaintenanceSerializer
-    filter_backends = [DjangoFilterBackend, filters.OrderingFilter]
-    filterset_fields = ["vehicle", "type"]
-    ordering_fields = ["performed_at", "created_at"]
-    ordering = ["-performed_at"]
-
-    def get_permissions(self):
-        """
-        - list, retrieve, upcoming, by_vehicle: Qualquer autenticado
-        - create, update, destroy: Apenas coordenador/admin
-        """
-        if self.action in ["list", "retrieve", "upcoming", "by_vehicle"]:
-            permission_classes = [IsAuthenticated]
-        else:
-            permission_classes = [IsCoordinatorOrAdmin]
-        return [permission() for permission in permission_classes]
-
-    @action(detail=False, methods=["get"])
-    def upcoming(self, request):
-        """
-        Lista manutenções futuras agendadas
-        GET /api/maintenances/upcoming/
-        """
-        maintenances = self.queryset.filter(
-            next_maintenance_date__gte=timezone.now().date()
-        ).order_by("next_maintenance_date")
-
-        serializer = self.get_serializer(maintenances, many=True)
+    @extend_schema(tags=['Cars'])
+    @action(detail=False, methods=['get'])
+    def available(self, request):
+        available_cars = Car.objects.filter(available=True)
+        serializer = self.get_serializer(available_cars, many=True)
         return Response(serializer.data)
 
-    @action(detail=False, methods=["get"])
+@extend_schema_view(
+    list=extend_schema(summary="Listar reservas", tags=['Reservations']),
+    retrieve=extend_schema(summary="Detalhes da reserva", tags=['Reservations']),
+    create=extend_schema(summary="Criar reserva", tags=['Reservations']),
+    update=extend_schema(summary="Atualizar reserva", tags=['Reservations']),
+    partial_update=extend_schema(summary="Atualizar parcialmente reserva", tags=['Reservations']),
+    destroy=extend_schema(summary="Deletar reserva", tags=['Reservations'])
+)
+class ReservationViewSet(viewsets.ModelViewSet):
+    queryset = Reservation.objects.select_related('vehicle', 'driver', 'approved_by').all()
+    permission_classes = [IsAuthenticated]
+
+    def get_serializer_class(self):
+        if self.action == 'create':
+            return ReservationCreateSerializer
+        elif self.action in ['retrieve', 'approve', 'reject']:
+            return ReservationDetailSerializer
+        return ReservationListSerializer
+
+    def get_queryset(self):
+        user = self.request.user
+        if user.is_staff:
+            return self.queryset
+        if hasattr(user, 'profile') and user.profile.role in ['coordenador', 'admin']:
+            return self.queryset
+        return self.queryset.filter(driver=user)
+
+    def perform_create(self, serializer):
+        serializer.save(driver=self.request.user, status='pending', approved=False)
+
+    @extend_schema(tags=['Reservations'])
+    @action(detail=True, methods=['post'], permission_classes=[IsCoordinatorOrAdmin])
+    def approve(self, request, pk=None):
+        reservation = self.get_object()
+        if reservation.status != 'pending':
+            return Response({'error': 'Apenas reservas pendentes podem ser aprovadas'}, status=status.HTTP_400_BAD_REQUEST)
+
+        serializer = ReservationDetailSerializer(reservation, data={
+            "vehicle_id": reservation.vehicle.id,
+            "start_time": reservation.start_time,
+            "end_time": reservation.end_time
+        }, partial=True, context={'request': request})
+        serializer.is_valid(raise_exception=True)
+
+        reservation.status = 'approved'
+        reservation.approved = True
+        reservation.approved_at = timezone.now()
+        reservation.approved_by = request.user
+        reservation.rejection_reason = None
+        reservation.save()
+
+        return Response(ReservationListSerializer(reservation, context={'request': request}).data)
+
+    @extend_schema(tags=['Reservations'])
+    @action(detail=True, methods=['post'], permission_classes=[IsCoordinatorOrAdmin])
+    def reject(self, request, pk=None):
+        reservation = self.get_object()
+        reason = request.data.get('reason', '').strip()
+        if reservation.status != 'pending':
+            return Response({'error': 'Apenas reservas pendentes podem ser rejeitadas'}, status=status.HTTP_400_BAD_REQUEST)
+        if not reason:
+            return Response({'error': 'O motivo da rejeição é obrigatório'}, status=status.HTTP_400_BAD_REQUEST)
+
+        reservation.status = 'cancelled'
+        reservation.approved = False
+        reservation.rejection_reason = reason
+        reservation.save()
+
+        return Response(ReservationListSerializer(reservation, context={'request': request}).data)
+
+    @extend_schema(tags=['Reservations'])
+    @action(detail=False, methods=['get'])
+    def pending(self, request):
+        pending_reservations = self.get_queryset().filter(status='pending')
+        serializer = self.get_serializer(pending_reservations, many=True)
+        return Response(serializer.data)
+
+    @extend_schema(tags=['Reservations'])
+    @action(detail=False, methods=['get'])
+    def my_reservations(self, request):
+        my_reservations = self.get_queryset().filter(driver=request.user)
+        serializer = self.get_serializer(my_reservations, many=True)
+        return Response(serializer.data)
+
+    @extend_schema(tags=['Reservations'])
+    @action(detail=False, methods=['get'])
+    def stats(self, request):
+        queryset = self.get_queryset()
+        return Response({
+            'total': queryset.count(),
+            'pending': queryset.filter(status='pending').count(),
+            'approved': queryset.filter(status='approved').count(),
+            'in_progress': queryset.filter(status='in_progress').count(),
+            'completed': queryset.filter(status='completed').count(),
+            'cancelled': queryset.filter(status='cancelled').count(),
+        })
+
+@extend_schema_view(
+    list=extend_schema(summary="Listar manutenções", tags=['Maintenances']),
+    retrieve=extend_schema(summary="Detalhes da manutenção", tags=['Maintenances']),
+    create=extend_schema(summary="Criar manutenção", tags=['Maintenances']),
+    update=extend_schema(summary="Atualizar manutenção", tags=['Maintenances']),
+    partial_update=extend_schema(summary="Atualizar parcialmente manutenção", tags=['Maintenances']),
+    destroy=extend_schema(summary="Deletar manutenção", tags=['Maintenances'])
+)
+class MaintenanceViewSet(viewsets.ModelViewSet):
+    queryset = Maintenance.objects.select_related('vehicle').all()
+    serializer_class = MaintenanceSerializer
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(tags=['Maintenances'])
+    @action(detail=False, methods=['get'])
+    def upcoming(self, request):
+        from datetime import date
+        upcoming = self.queryset.filter(next_maintenance_date__gte=date.today()).order_by('next_maintenance_date')
+        serializer = self.get_serializer(upcoming, many=True)
+        return Response(serializer.data)
+
+    @extend_schema(tags=['Maintenances'])
+    @action(detail=False, methods=['get'])
     def by_vehicle(self, request):
-        """
-        Histórico de manutenção por veículo
-        GET /api/maintenances/by_vehicle/?vehicle_id=1
-        """
-        vehicle_id = request.query_params.get("vehicle_id")
-
+        vehicle_id = request.query_params.get('vehicle_id')
         if not vehicle_id:
-            return Response(
-                {"error": "vehicle_id é obrigatório"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
+            return Response({'error': 'vehicle_id é obrigatório'}, status=status.HTTP_400_BAD_REQUEST)
         maintenances = self.queryset.filter(vehicle_id=vehicle_id)
         serializer = self.get_serializer(maintenances, many=True)
         return Response(serializer.data)
 
-
-# ==================== INCIDENTS ====================
-
-
+@extend_schema_view(
+    list=extend_schema(summary="Listar ocorrências", tags=['Incidents']),
+    retrieve=extend_schema(summary="Detalhes da ocorrência", tags=['Incidents']),
+    create=extend_schema(summary="Criar ocorrência", tags=['Incidents']),
+    update=extend_schema(summary="Atualizar ocorrência", tags=['Incidents']),
+    partial_update=extend_schema(summary="Atualizar parcialmente ocorrência", tags=['Incidents']),
+    destroy=extend_schema(summary="Deletar ocorrência", tags=['Incidents'])
+)
 class IncidentViewSet(viewsets.ModelViewSet):
-    """
-    ViewSet para gerenciar ocorrências/incidentes
-    
-    Endpoints:
-    - GET /api/incidents/ - Lista todas as ocorrências
-    - POST /api/incidents/ - Cria nova ocorrência (qualquer autenticado)
-    - GET /api/incidents/{id}/ - Detalhe de uma ocorrência
-    - PUT/PATCH /api/incidents/{id}/ - Atualiza ocorrência (admin/coordenador)
-    - DELETE /api/incidents/{id}/ - Remove ocorrência (admin/coordenador)
-    - POST /api/incidents/{id}/resolve/ - Resolve ocorrência (admin/coordenador)
-    - GET /api/incidents/unresolved/ - Lista ocorrências não resolvidas
-    """
-
-    queryset = Incident.objects.select_related("vehicle", "reported_by", "reservation")
+    queryset = Incident.objects.select_related('vehicle', 'reservation', 'reported_by').all()
     serializer_class = IncidentSerializer
     permission_classes = [IsAuthenticated]
-    filter_backends = [DjangoFilterBackend, filters.OrderingFilter]
-    filterset_fields = ["vehicle", "severity", "resolved"]
-    ordering_fields = ["occurred_at", "created_at"]
-    ordering = ["-occurred_at"]
 
-    def get_permissions(self):
-        """
-        - list, retrieve, create, unresolved: Qualquer autenticado
-        - resolve, update, destroy: Apenas coordenador/admin
-        """
-        if self.action in ["list", "retrieve", "create", "unresolved"]:
-            permission_classes = [IsAuthenticated]
-        else:
-            permission_classes = [IsCoordinatorOrAdmin]
-        return [permission() for permission in permission_classes]
+    def perform_create(self, serializer):
+        serializer.save(reported_by=self.request.user)
 
-    @action(detail=True, methods=["post"], permission_classes=[IsCoordinatorOrAdmin])
+    @extend_schema(tags=['Incidents'])
+    @action(detail=True, methods=['post'], permission_classes=[IsCoordinatorOrAdmin])
     def resolve(self, request, pk=None):
-        """
-        Marca ocorrência como resolvida (APENAS coordenador/admin)
-        POST /api/incidents/{id}/resolve/
-        Body: {"resolution_notes": "Problema resolvido..."}
-        """
         incident = self.get_object()
-        resolution_notes = request.data.get("resolution_notes", "")
-
+        resolution_notes = request.data.get('resolution_notes', '')
         incident.resolved = True
         incident.resolution_notes = resolution_notes
         incident.save()
-
         serializer = self.get_serializer(incident)
         return Response(serializer.data)
 
-    @action(detail=False, methods=["get"])
+    @extend_schema(tags=['Incidents'])
+    @action(detail=False, methods=['get'])
     def unresolved(self, request):
-        """
-        Lista ocorrências não resolvidas
-        GET /api/incidents/unresolved/
-        """
-        incidents = self.queryset.filter(resolved=False)
+        unresolved = self.queryset.filter(resolved=False)
+        serializer = self.get_serializer(unresolved, many=True)
+        return Response(serializer.data)
+
+    @extend_schema(tags=['Incidents'])
+    @action(detail=False, methods=['get'])
+    def by_severity(self, request):
+        severity = request.query_params.get('severity')
+        if not severity:
+            return Response({'error': 'severity é obrigatório'}, status=status.HTTP_400_BAD_REQUEST)
+        if severity not in ['low', 'medium', 'high', 'critical']:
+            return Response({'error': 'severity deve ser: low, medium, high ou critical'}, status=status.HTTP_400_BAD_REQUEST)
+        incidents = self.queryset.filter(severity=severity)
         serializer = self.get_serializer(incidents, many=True)
         return Response(serializer.data)

@@ -38,3 +38,8 @@ export async function approveReservation(id: number) {
   const { data } = await api.post(`reservations/${id}/approve/`)
   return data
 }
+
+export async function rejectReservation(id: number, reason: string): Promise<Reservation> {
+  const { data } = await api.post(`reservations/${id}/reject/`, { reason })
+  return data
+}

@@ -25,13 +25,17 @@ export type RegisterResponse = {
 }
 
 export type User = {
-  id: number,
-  username: string,
-  email: string,
-  first_name: string,
-  last_name: string,
-  full_name: string,
-  role: string
+  id: number
+  username: string
+  email: string
+  first_name: string
+  last_name: string
+  full_name: string
+  role: 'motorista' | 'coordenador' | 'admin'
+  is_staff: boolean
+  profile: {
+    role: 'motorista' | 'coordenador' | 'admin'
+  }
 }
 
 export type RefreshRequest = {

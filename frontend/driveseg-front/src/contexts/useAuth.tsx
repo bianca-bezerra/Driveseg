@@ -55,7 +55,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const handleLoginError = (e: Error) => {
     deleteTokens()
 
-    if ((e.message).includes('401')) {
+    if ((e.message).includes('401') || (e.message).includes('400')) {
       setLoginErrorMessage('Usuário ou senha incorreto. Verifique suas informações e tente novamente!')
       return
     }
